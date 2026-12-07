@@ -81,12 +81,16 @@ def embed(texts: list[str], kind: str = "document") -> list[list[float]]:
 
     vectors = []
     for start in range(0, len(texts), EMBED_BATCH_SIZE):
-        batch = texts[start : start + EMBED_BATCH_SIZE]
+        # Each text must be its own Content: a plain list of strings is treated
+        # as one multi-part input and returns a single aggregated embedding.
+        batch = [types.Content(parts=[types.Part.from_text(text=t)]) for t in texts[start : start + EMBED_BATCH_SIZE]]
         result = _with_retry(
             lambda: _get_client().models.embed_content(
                 model=config.EMBED_MODEL, contents=batch, config=cfg
             )
         )
+        if len(result.embeddings) != len(batch):
+            raise RuntimeError(f"Expected {len(batch)} embeddings, got {len(result.embeddings)}")
         vectors.extend(e.values for e in result.embeddings)
     return vectors
 
