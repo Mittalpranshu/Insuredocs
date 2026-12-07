@@ -1,0 +1,6 @@
+google-genai==3.7.0
+langgraph==1.2.25
+chromadb==1.5.9
+pypdf==7.3.0
+python-dotenv==1.2.4
+pytest==9.2.0

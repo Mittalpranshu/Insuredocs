@@ -3,3 +3,6 @@
 chroma_db/
 __pycache__/
 .pytest_cache/
+
+# Insurer policy PDFs are third-party documents; kept local, not committed.
+data/*.pdf
