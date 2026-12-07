@@ -36,16 +36,30 @@ def _get_client() -> genai.Client:
     return _client
 
 
-def _with_retry(call, attempts: int = 4):
-    """Run an API call, backing off on rate limits and transient errors."""
+def _server_retry_delay(exc: errors.APIError) -> float | None:
+    """Read the wait time the API suggests on a 429 (RetryInfo, e.g. "50s")."""
+    details = (exc.details or {}).get("error", {}).get("details", []) if isinstance(exc.details, dict) else []
+    for item in details:
+        if item.get("@type", "").endswith("RetryInfo") and "retryDelay" in item:
+            return float(item["retryDelay"].rstrip("s"))
+    return None
+
+
+def _with_retry(call, attempts: int = 5):
+    """Run an API call, waiting and retrying on rate limits and transient errors.
+
+    The free tier has per-minute quotas, so on a 429 we wait as long as the
+    server asks (plus a second); otherwise we back off exponentially.
+    """
     for attempt in range(attempts):
         try:
             return call()
         except errors.APIError as exc:
             if exc.code not in RETRYABLE_CODES or attempt == attempts - 1:
                 raise
-            wait = 2 ** (attempt + 1)
-            logger.warning("Gemini API error %s, retrying in %ss", exc.code, wait)
+            suggested = _server_retry_delay(exc)
+            wait = suggested + 1 if suggested is not None else 2 ** (attempt + 1)
+            logger.warning("Gemini API error %s, retrying in %.0fs", exc.code, wait)
             time.sleep(wait)
 
 

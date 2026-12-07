@@ -50,7 +50,8 @@ def main() -> None:
         level=logging.INFO if args.verbose else logging.WARNING,
         format="%(levelname)s %(name)s: %(message)s",
     )
-    logging.getLogger("httpx").setLevel(logging.WARNING)  # hide one log line per HTTP request
+    for name in ("httpx", "httpx2"):  # hide one log line per HTTP request
+        logging.getLogger(name).setLevel(logging.WARNING)
     try:
         state = graph.run(args.question)
     except llm.MissingAPIKeyError as exc:

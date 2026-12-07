@@ -48,6 +48,28 @@ def test_ingest_is_idempotent(fake_llm, tmp_store, monkeypatch):
     assert collection.count() == 3
 
 
+def test_failed_run_keeps_stored_batches_and_resumes(fake_llm, tmp_store, monkeypatch):
+    from tests.conftest import fake_embed
+
+    monkeypatch.setattr(llm, "EMBED_BATCH_SIZE", 2)  # 3 chunks -> batches of 2 and 1
+    calls = {"n": 0}
+
+    def flaky_embed(texts, kind="document"):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("quota exceeded")
+        return fake_embed(texts, kind)
+
+    monkeypatch.setattr(llm, "embed", flaky_embed)
+    collection = ingest.get_collection()
+    with pytest.raises(RuntimeError):
+        ingest.ingest_documents(FAKE_CORPUS, collection)
+    assert collection.count() == 2  # the first batch survived the failure
+
+    assert ingest.ingest_documents(FAKE_CORPUS, collection) == 1  # only the missing chunk
+    assert collection.count() == 3
+
+
 def test_chunks_store_source_page_and_id(fake_llm, tmp_store):
     collection = ingest.get_collection()
     ingest.ingest_documents(FAKE_CORPUS, collection)

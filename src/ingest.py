@@ -83,14 +83,18 @@ def ingest_documents(documents: dict[str, list[tuple[int, str]]], collection) ->
     if not new:
         return 0
 
-    new_texts = [texts[k] for k in new]
-    embeddings = llm.embed(new_texts, kind="document")
-    collection.upsert(
-        ids=[ids[k] for k in new],
-        documents=new_texts,
-        metadatas=[metadatas[k] for k in new],
-        embeddings=embeddings,
-    )
+    # Embed and store one batch at a time, so if the run stops (for example on
+    # a quota error) the stored batches are kept and a re-run resumes from there.
+    for start in range(0, len(new), llm.EMBED_BATCH_SIZE):
+        batch = new[start : start + llm.EMBED_BATCH_SIZE]
+        batch_texts = [texts[k] for k in batch]
+        collection.upsert(
+            ids=[ids[k] for k in batch],
+            documents=batch_texts,
+            metadatas=[metadatas[k] for k in batch],
+            embeddings=llm.embed(batch_texts, kind="document"),
+        )
+        logger.info("Stored %d/%d new chunks", start + len(batch), len(new))
     return len(new)
 
 
@@ -112,6 +116,8 @@ def ingest_dir(data_dir: Path | None = None, chroma_dir: Path | None = None) -> 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    for name in ("httpx", "httpx2"):  # the SDK's HTTP client logs every request
+        logging.getLogger(name).setLevel(logging.WARNING)
     try:
         ingest_dir()
     except llm.MissingAPIKeyError as exc:
