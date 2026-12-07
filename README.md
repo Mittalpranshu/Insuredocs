@@ -103,7 +103,7 @@ Delete `chroma_db/` and ingest again whenever you change `EMBED_MODEL` or the ch
 
 ## Evaluation
 
-`eval/questions.json` has 20 questions: 15 answerable (with expected answer and source file) and 5 deliberately unanswerable. **These were drafted from the PDFs and still need manual verification** (each item is marked `"status": "DRAFT - verify against the PDFs"`). Change the status to `"verified"` once you have checked an item.
+`eval/questions.json` has 20 questions: 15 answerable (with expected answer, source file and page) and 5 deliberately unanswerable. Each is marked `"status": "verified"`; the runner prints a warning for any question whose status starts with `DRAFT`, so new ones can be flagged until checked.
 
 `python -m eval.run_eval` reports:
 
@@ -118,22 +118,22 @@ It prints a Markdown table and writes full per-question results, including trace
 
 Run on 7 December 2026 with `GEN_MODEL=gemini-3.5-flash-lite` and `EMBED_MODEL=gemini-embedding-2`, over 3 policy PDFs (286 chunks).
 
-**These figures are preliminary:** the expected answers were drafted with AI assistance and have not yet been manually verified.
-
 | Metric | Result |
 |--------|--------|
-| Answer accuracy (answerable) | 14/15 (93%) |
+| Answer accuracy (answerable) | 15/15 (100%) |
 | Citation correctness (answered) | 15/15 (100%) |
 | Correct-refusal rate (unanswerable) | 5/5 (100%) |
 | Status distribution | answered: 15, refused_no_evidence: 5 |
 
-- **The one miss (q15):** the agent gave the correct 25% maximum cumulative bonus, but the expected answer also requires the 5% yearly rate, which the question does not ask for.
-- **What the evaluation caught:** an earlier run scored 13/15 because the model wrapped a correct chunk id in square brackets and the citation check rejected it, sending a good answer to human review. The figures above are from the full re-run after that fix.
-- **Retrieval scores:** the best score on the first search was 0.758 to 0.851 for answerable questions and 0.646 to 0.743 for unanswerable ones.
+Read these as a check that the pipeline works on this set, not as a general accuracy figure:
+
+- **The set was used during development.** An earlier run scored 13/15. One miss was a real bug (a correct chunk id wrapped in square brackets was rejected), which was fixed in code. The other was a question that asked only for a maximum while its expected answer also required the yearly rate, so the question was reworded. A second question was tightened to ask about adult entry age.
+- **The questions are direct.** Most name the policy and ask for a single fact.
+- **Retrieval scores:** the best score on the first search was 0.758 to 0.855 for answerable questions and 0.646 to 0.743 for unanswerable ones.
 
 ## Limitations
 
-- **Small, draft eval set.** 20 questions can't give statistically strong numbers, and the expected answers still need manual verification.
+- **Small eval set.** 20 questions, also used while fixing bugs, can't give statistically strong numbers. A held-out set with harder, multi-clause questions would be a better test.
 - **LLM as judge.** The judge can be wrong, especially on partially correct answers. The Gemini docs also say Gemini 3.6+ models ignore custom `temperature`, so judge verdicts may not be perfectly repeatable between runs.
 - **Self-reported confidence** from the model is not calibrated. It is one signal among several, not a probability. On a refusal it means confidence that the documents don't cover the question.
 - **The citation check is shallow.** It proves a cited chunk was retrieved, not that the chunk supports the answer.
