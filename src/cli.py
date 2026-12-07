@@ -9,6 +9,8 @@ import argparse
 import logging
 import re
 
+from google.genai import errors
+
 from src import graph, llm
 
 
@@ -56,6 +58,9 @@ def main() -> None:
         state = graph.run(args.question)
     except llm.MissingAPIKeyError as exc:
         raise SystemExit(f"Error: {exc}")
+    except errors.APIError as exc:
+        raise SystemExit(f"Gemini API error {exc.code}: {exc.message}\n"
+                         "If the model is overloaded, try again later or set GEN_MODEL in .env.")
     print_result(state)
 
 

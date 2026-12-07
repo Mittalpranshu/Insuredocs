@@ -75,6 +75,7 @@ Question: {question}
 
 REWRITE_PROMPT = """Rewrite the user's question into a short search query for finding the relevant clause in Indian health insurance policy documents.
 Use the formal terms a policy document would use (for example "waiting period", "sum insured", "pre-existing disease").
+Keep any insurer or policy name from the question (for example "SBI General", "National Mediclaim", "United India").
 Return only the query text.
 
 Question: {question}

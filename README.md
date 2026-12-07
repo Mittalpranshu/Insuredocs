@@ -75,11 +75,16 @@ python -m eval.run_eval                                # run the evaluation (use
 pytest -q                                              # run the offline tests
 ```
 
-Model names are environment variables (`GEN_MODEL`, default `gemini-3.8-flash`; `EMBED_MODEL`, default `gemini-embedding-2`), so you can switch models without code changes. If you change `EMBED_MODEL`, delete `chroma_db/` and ingest again, because vectors from different models can't be compared.
+Model names are environment variables (`GEN_MODEL`, default `gemini-3.8-flash`; `EMBED_MODEL`, default `gemini-embedding-2`), so you can switch models without code changes. If `gemini-3.8-flash` returns `503 high demand`, try again later or set `GEN_MODEL=gemini-3.5-flash-lite`.
+
+Delete `chroma_db/` and ingest again whenever you change `EMBED_MODEL` or the chunking settings. Ingest skips chunk ids that already exist, so it won't replace old vectors on its own.
+
+**Free tier note:** the embedding quota is about 30k tokens per minute, so the first ingest takes a few minutes. The code waits for as long as the API asks and stores each batch as soon as it is embedded, so an interrupted run resumes where it stopped.
 
 ## Design decisions
 
 - **Chunking: 1,000 characters with 200 overlap, per page.** About one policy clause per chunk. Chunking page by page keeps the page number exact for citations. The overlap means a clause cut at a boundary still appears whole in the next chunk. Characters instead of tokens keeps the code dependency-free and easy to explain.
+- **Header removal and document titles.** Lines that repeat on at least half the pages of a PDF (company name, address, UIN) are removed before chunking. Before this, the repeated header dominated the first chunk of every page, so a question mentioning "SBI" retrieved 5 header chunks and none of the actual clauses. The first header line becomes the document title, which is put in front of every chunk (`SBI General Insurance Company | ...`), so a clause from mid-page still says which policy it belongs to.
 - **Deterministic chunk ids** (`file::p<page>::c<index>`). Re-running ingest skips ids already stored, so nothing is duplicated or embedded twice.
 - **Retrieval threshold: 0.55 cosine similarity** for the best chunk. Below it, the agent rewrites the query before answering. This is a starting value; tune it by looking at the scores in the trace and eval results for your own documents.
 - **Confidence threshold: 0.6.** The model's self-reported confidence is a rough signal, so it is combined with the code-level citation check rather than trusted alone.
@@ -121,5 +126,6 @@ Models used: `GEN_MODEL` = TBD, `EMBED_MODEL` = TBD. Run date: TBD.
 - **PDF text extraction** with pypdf loses table structure (premium tables, sub-limit grids) and repeated page headers add noise to chunks. Scanned PDFs would need OCR.
 - **Character-based chunking** can split a clause from its heading, and there is no re-ranking step.
 - **Thresholds are not tuned.** The retrieval threshold depends on the embedding model and should be calibrated on real score distributions.
+- **Document titles are heuristic.** The title is the first repeated header line, which is the insurer name rather than the product name (for example "National Insurance Co. Ltd.", not "National Mediclaim Policy").
 - **Similar policies can be confused.** Several documents use the same terms (grace period, cumulative bonus), so questions should name the policy. Retrieval does not filter by document.
 - **Not financial or legal advice.** The policy wording and the insurer have the final say.

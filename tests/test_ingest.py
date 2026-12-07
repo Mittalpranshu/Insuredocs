@@ -70,6 +70,35 @@ def test_failed_run_keeps_stored_batches_and_resumes(fake_llm, tmp_store, monkey
     assert collection.count() == 3
 
 
+HEADER = "Acme Insurance Acme Insurance Acme Insurance\nRegd. Office: 1 Main Street"
+PAGES = [(n, f"{HEADER}\nClause {n} body text") for n in (1, 2, 3)]
+
+
+def test_repeated_header_lines_are_found_and_removed():
+    boilerplate = ingest.find_boilerplate(PAGES)
+    assert boilerplate == {"Acme Insurance Acme Insurance Acme Insurance", "Regd. Office: 1 Main Street"}
+    assert ingest.remove_lines(PAGES[0][1], boilerplate) == "Clause 1 body text"
+
+
+def test_short_documents_keep_all_lines():
+    assert ingest.find_boilerplate(PAGES[:2]) == set()
+
+
+def test_title_comes_from_header_with_repeats_collapsed():
+    boilerplate = ingest.find_boilerplate(PAGES)
+    assert ingest.document_title(PAGES, boilerplate, fallback="file") == "Acme Insurance"
+    assert ingest.document_title(PAGES, set(), fallback="file") == "file"
+
+
+def test_title_is_prefixed_to_every_chunk(fake_llm, tmp_store):
+    collection = ingest.get_collection()
+    ingest.ingest_documents(FAKE_CORPUS, collection, titles={"beta_policy.pdf": "Beta Insurance"})
+    stored = collection.get(ids=["beta_policy.pdf::p1::c0", "alpha_policy.pdf::p1::c0"])
+    texts = dict(zip(stored["ids"], stored["documents"]))
+    assert texts["beta_policy.pdf::p1::c0"].startswith("Beta Insurance | Pre-existing")
+    assert texts["alpha_policy.pdf::p1::c0"].startswith("The grace period")  # no title given
+
+
 def test_chunks_store_source_page_and_id(fake_llm, tmp_store):
     collection = ingest.get_collection()
     ingest.ingest_documents(FAKE_CORPUS, collection)
