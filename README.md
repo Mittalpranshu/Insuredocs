@@ -2,7 +2,7 @@
 
 A small retrieval-augmented generation (RAG) agent that answers questions about health insurance policy PDFs. It cites the exact file and page for every answer, and it refuses or hands off to a human when the evidence is weak instead of guessing.
 
-Built with **LangGraph** (the workflow), **Gemini** via the official `google-genai` SDK (embeddings, answers, judging), **ChromaDB** (local vector store) and **pypdf**. There is no UI and no web server, only a CLI, an evaluation script and offline tests.
+Built with **LangGraph** (the workflow), **Gemini** via the official `google-genai` SDK (embeddings, answers, judging), **ChromaDB** (local vector store) and **pypdf**. It has a CLI, a basic Streamlit web page (`app.py`), an evaluation script and offline tests.
 
 ## Architecture
 
@@ -71,6 +71,7 @@ cp .env.example .env          # then edit .env and set GEMINI_API_KEY
 python -m src.ingest                                   # build the vector store (safe to re-run)
 python -m src.cli "What is the grace period in the SBI policy?"
 python -m src.cli -v "..."                             # same, with step-by-step logs
+streamlit run app.py                                   # web page at http://localhost:8501
 python -m eval.run_eval                                # run the evaluation (uses the API)
 pytest -q                                              # run the offline tests
 ```

@@ -4,3 +4,4 @@ chromadb==1.5.9
 pypdf==7.3.0
 python-dotenv==1.2.4
 pytest==9.2.0
+streamlit==1.68.0
