@@ -115,6 +115,12 @@ def test_verify_citations_directly():
     assert conf == 0.5
 
 
+def test_citation_wrapped_in_brackets_is_accepted():
+    valid, conf, dropped = graph.verify_citations(["[a::p1::c0]", "a::p1::c0"], STRONG, 1.0)
+    assert [c["chunk_id"] for c in valid] == ["a::p1::c0"]
+    assert dropped == [] and conf == 1.0
+
+
 def test_only_invalid_citations_means_zero_confidence(fake_llm, scripted_search):
     results, _ = scripted_search
     results.extend([STRONG, STRONG])

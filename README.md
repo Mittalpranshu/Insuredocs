@@ -95,7 +95,7 @@ Delete `chroma_db/` and ingest again whenever you change `EMBED_MODEL` or the ch
 - **Chunking: 1,000 characters with 200 overlap, per page.** About one policy clause per chunk. Chunking page by page keeps the page number exact for citations. The overlap means a clause cut at a boundary still appears whole in the next chunk. Characters instead of tokens keeps the code dependency-free and easy to explain.
 - **Header removal and document titles.** Lines that repeat on at least half the pages of a PDF (company name, address, UIN) are removed before chunking. Before this, the repeated header dominated the first chunk of every page, so a question mentioning "SBI" retrieved 5 header chunks and none of the actual clauses. The first header line becomes the document title, which is put in front of every chunk (`SBI General Insurance Company | ...`), so a clause from mid-page still says which policy it belongs to.
 - **Deterministic chunk ids** (`file::p<page>::c<index>`). Re-running ingest skips ids already stored, so nothing is duplicated or embedded twice.
-- **Retrieval threshold: 0.55 cosine similarity** for the best chunk. Below it, the agent rewrites the query before answering. This is an untuned starting value and is probably too low for these documents: in manual runs an unanswerable question still scored 0.74, against 0.82 for an answerable one. Tune it using the scores in the traces.
+- **Retrieval threshold: 0.55 cosine similarity** for the best chunk. Below it, the agent rewrites the query before answering. This is an untuned starting value and is too low for these documents: no evaluation question scored under it (see Results). Something near 0.75 would separate the two groups on this small set, but should be checked on new questions first.
 - **Confidence threshold: 0.6.** The model's self-reported confidence is a rough signal, so it is combined with the code-level citation check rather than trusted alone.
 - **Retry limit: 1 rewrite.** One rewrite is meant to fix vocabulary mismatches (for example "pay late" vs "grace period"). More loops add cost and latency with diminishing returns, and the graph must always terminate.
 - **Refusing beats guessing.** In insurance, a confident wrong answer about a waiting period or sub-limit can lead someone to a rejected claim. A refusal or a human handoff costs a little time; a hallucinated policy term can cost real money and trust. The agent is therefore built to say "the documents don't cover this" or escalate.
@@ -112,20 +112,24 @@ Delete `chroma_db/` and ingest again whenever you change `EMBED_MODEL` or the ch
 - **Correct-refusal rate**: unanswerable questions where the agent gave no answer (`refused_no_evidence` or `needs_human_review`).
 - **Status distribution** across all runs.
 
-It prints a Markdown table and writes full per-question results, including traces, to `eval/results.json`.
+It prints a Markdown table and writes full per-question results, including traces, to `eval/results.json`. Results are saved after every question, so if a quota error stops the run, `python -m eval.run_eval --resume` continues it.
 
 ## Results
 
-_Not yet run. Fill in after running `python -m eval.run_eval` on verified questions._
+Run on 7 December 2026 with `GEN_MODEL=gemini-3.5-flash-lite` and `EMBED_MODEL=gemini-embedding-2`, over 3 policy PDFs (286 chunks).
+
+**These figures are preliminary:** the expected answers were drafted with AI assistance and have not yet been manually verified.
 
 | Metric | Result |
 |--------|--------|
-| Answer accuracy (answerable) | TBD |
-| Citation correctness (answered) | TBD |
-| Correct-refusal rate (unanswerable) | TBD |
-| Status distribution | TBD |
+| Answer accuracy (answerable) | 14/15 (93%) |
+| Citation correctness (answered) | 15/15 (100%) |
+| Correct-refusal rate (unanswerable) | 5/5 (100%) |
+| Status distribution | answered: 15, refused_no_evidence: 5 |
 
-Models used: `GEN_MODEL` = TBD, `EMBED_MODEL` = TBD. Run date: TBD.
+- **The one miss (q15):** the agent gave the correct 25% maximum cumulative bonus, but the expected answer also requires the 5% yearly rate, which the question does not ask for.
+- **What the evaluation caught:** an earlier run scored 13/15 because the model wrapped a correct chunk id in square brackets and the citation check rejected it, sending a good answer to human review. The figures above are from the full re-run after that fix.
+- **Retrieval scores:** the best score on the first search was 0.758 to 0.851 for answerable questions and 0.646 to 0.743 for unanswerable ones.
 
 ## Limitations
 

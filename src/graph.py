@@ -125,7 +125,9 @@ def verify_citations(cited_ids: list[str], chunks: list[dict], confidence: float
     """
     by_id = {c["id"]: c for c in chunks}
     valid, dropped = [], []
-    for cid in dict.fromkeys(cited_ids):  # dict.fromkeys removes duplicates, keeps order
+    # The prompt shows ids as [id], so the model sometimes copies the brackets too.
+    cleaned = [cid.strip().removeprefix("[").removesuffix("]") for cid in cited_ids]
+    for cid in dict.fromkeys(cleaned):  # dict.fromkeys removes duplicates, keeps order
         if cid in by_id:
             valid.append({"chunk_id": cid, "source": by_id[cid]["source"], "page": by_id[cid]["page"]})
         else:

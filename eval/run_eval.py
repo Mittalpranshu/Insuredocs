@@ -1,6 +1,6 @@
 """Run every question in eval/questions.json through the graph and score it.
 
-Usage:  python -m eval.run_eval
+Usage:  python -m eval.run_eval            (add --resume to continue a stopped run)
 
 Metrics (all computed from this run, nothing is hardcoded):
 - answer accuracy:       answerable questions judged correct by Gemini (strict yes/no).
@@ -118,6 +118,14 @@ def print_markdown(rows: list[dict], summary: dict) -> None:
     print(f"| Status distribution | {statuses} |")
 
 
+def save(rows: list[dict], drafts: list[str]) -> None:
+    RESULTS_FILE.write_text(
+        json.dumps({"gen_model": config.GEN_MODEL, "embed_model": config.EMBED_MODEL, "summary": summarise(rows),
+                    "unverified_questions": drafts, "results": rows}, indent=2),
+        encoding="utf-8",
+    )
+
+
 def main() -> None:
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
 
@@ -131,19 +139,24 @@ def main() -> None:
     if drafts:
         print(f"WARNING: {len(drafts)} questions are still DRAFT (unverified expected answers): {', '.join(drafts)}\n")
 
+    # Results are saved after every question, so a quota error does not lose
+    # the run: `--resume` skips the questions that are already done.
     rows = []
+    if "--resume" in sys.argv and RESULTS_FILE.exists():
+        saved = json.loads(RESULTS_FILE.read_text(encoding="utf-8"))
+        if (saved["gen_model"], saved["embed_model"]) != (config.GEN_MODEL, config.EMBED_MODEL):
+            sys.exit("Error: saved results used different models. Run again without --resume.")
+        rows = saved["results"]
+    done = {r["id"] for r in rows}
+
     for item in questions:
-        print(f"Running {item['id']}: {item['question']}")
+        if item["id"] in done:
+            continue
+        print(f"Running {item['id']}: {item['question']}", flush=True)
         rows.append(evaluate_one(item))
+        save(rows, drafts)
 
-    summary = summarise(rows)
-    print_markdown(rows, summary)
-
-    RESULTS_FILE.write_text(
-        json.dumps({"gen_model": config.GEN_MODEL, "embed_model": config.EMBED_MODEL, "summary": summary,
-                    "unverified_questions": drafts, "results": rows}, indent=2),
-        encoding="utf-8",
-    )
+    print_markdown(rows, summarise(rows))
     print(f"\nSaved detailed results to {RESULTS_FILE}")
 
 
