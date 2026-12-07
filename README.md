@@ -1,16 +1,125 @@
-# RAG
+# InsureDocs Agent
 
-A retrieval-augmented generation system for querying PDF documents using the Gemini API.
+A small retrieval-augmented generation (RAG) agent that answers questions about health insurance policy PDFs. It cites the exact file and page for every answer, and it refuses or hands off to a human when the evidence is weak instead of guessing.
 
-## TODO
+Built with **LangGraph** (the workflow), **Gemini** via the official `google-genai` SDK (embeddings, answers, judging), **ChromaDB** (local vector store) and **pypdf**. There is no UI and no web server, only a CLI, an evaluation script and offline tests.
 
-- [ ] Define configuration loading (`src/config.py`)
-- [ ] Implement Gemini LLM wrapper (`src/llm.py`)
-- [ ] Implement PDF ingestion and chunking into Chroma (`src/ingest.py`)
-- [ ] Implement retrieval from the vector store (`src/retrieve.py`)
-- [ ] Build the RAG pipeline graph (`src/graph.py`)
-- [ ] Build the CLI entrypoint (`src/cli.py`)
-- [ ] Add evaluation questions and runner (`eval/`)
-- [ ] Write tests (`tests/`)
-- [ ] Fill in CI workflow (`.github/workflows/ci.yml`)
-- [ ] Add dependencies to `requirements.txt`
+## Architecture
+
+```mermaid
+flowchart TD
+    Q([question]) --> R[retrieve<br/>top-k chunks from Chroma]
+    R --> G{grade_retrieval<br/>best score >= threshold?}
+    G -- weak, retries left --> W[rewrite_query<br/>Gemini rewrites the search query]
+    G -- ok, or no retries left --> A[answer<br/>Gemini JSON answer from chunks only<br/>+ citation check in code]
+    W --> R
+    A -- confident and cited --> OK([answered])
+    A -- no evidence or low confidence, retries left --> W
+    A -- no evidence, no retries left --> REF([refused_no_evidence])
+    A -- low confidence, no retries left --> H[human_review<br/>no answer, top chunks attached]
+    H --> HR([needs_human_review])
+```
+
+| File | What it does |
+|------|--------------|
+| `src/config.py` | Loads `.env`; all tunable constants (chunk size, top-k, thresholds, model names) |
+| `src/llm.py` | Thin Gemini wrapper: `embed()`, `generate()`, `generate_json()` with retry on rate limits |
+| `src/ingest.py` | PDF to pages to overlapping chunks to embeddings to Chroma. Idempotent |
+| `src/retrieve.py` | Embeds the query and returns the top-k chunks with similarity score, source and page |
+| `src/graph.py` | The LangGraph state machine shown above |
+| `src/cli.py` | `python -m src.cli "question"` prints the answer, citations and path through the graph |
+| `eval/run_eval.py` | Runs `eval/questions.json` through the graph and reports metrics |
+| `tests/` | pytest suite with a mocked LLM and a tiny fake corpus, fully offline |
+
+### Graph state
+
+`question`, `rewritten_question`, `chunks`, `retrieval_weak`, `answer`, `citations`, `confidence`, `attempts`, `status`, `trace`.
+`trace` uses a LangGraph reducer (`operator.add`), so every node appends one log line and the full path of each run is kept. The same lines are also sent to Python's `logging` module.
+
+### Guardrails
+
+- The answer prompt allows **only** the retrieved chunks as evidence and asks for `answerable: false` when they don't contain the answer.
+- The model's JSON is validated. If it is invalid, the call is retried once; if it fails again, the result is treated as low confidence.
+- **Citations are verified in code.** Every cited chunk id must be one of the chunks actually retrieved. Unknown ids are dropped and each one halves the confidence. An answer left with no valid citation gets confidence 0 and is never returned as `answered`.
+- `needs_human_review` never includes a generated answer, only the top evidence chunks.
+
+## Setup
+
+You need Python 3.11+ and a Gemini API key (from Google AI Studio). Put your PDFs in `data/`. They are git-ignored because they are third-party insurer documents.
+
+**Windows (PowerShell)**
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+copy .env.example .env        # then edit .env and set GEMINI_API_KEY
+```
+
+**macOS / Linux**
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env          # then edit .env and set GEMINI_API_KEY
+```
+
+**Use it**
+
+```bash
+python -m src.ingest                                   # build the vector store (safe to re-run)
+python -m src.cli "What is the grace period in the SBI policy?"
+python -m src.cli -v "..."                             # same, with step-by-step logs
+python -m eval.run_eval                                # run the evaluation (uses the API)
+pytest -q                                              # run the offline tests
+```
+
+Model names are environment variables (`GEN_MODEL`, default `gemini-3.8-flash`; `EMBED_MODEL`, default `gemini-embedding-2`), so you can switch models without code changes. If you change `EMBED_MODEL`, delete `chroma_db/` and ingest again, because vectors from different models can't be compared.
+
+## Design decisions
+
+- **Chunking: 1,000 characters with 200 overlap, per page.** About one policy clause per chunk. Chunking page by page keeps the page number exact for citations. The overlap means a clause cut at a boundary still appears whole in the next chunk. Characters instead of tokens keeps the code dependency-free and easy to explain.
+- **Deterministic chunk ids** (`file::p<page>::c<index>`). Re-running ingest skips ids already stored, so nothing is duplicated or embedded twice.
+- **Retrieval threshold: 0.55 cosine similarity** for the best chunk. Below it, the agent rewrites the query before answering. This is a starting value; tune it by looking at the scores in the trace and eval results for your own documents.
+- **Confidence threshold: 0.6.** The model's self-reported confidence is a rough signal, so it is combined with the code-level citation check rather than trusted alone.
+- **Retry limit: 1 rewrite.** One rewrite fixes most vocabulary mismatches (for example "pay late" vs "grace period"). More loops add cost and latency with diminishing returns, and the graph must always terminate.
+- **Refusing beats guessing.** In insurance, a confident wrong answer about a waiting period or sub-limit can lead someone to a rejected claim. A refusal or a human handoff costs a little time; a hallucinated policy term can cost real money and trust. The agent is therefore built to say "the documents don't cover this" or escalate.
+- **No LangChain wrappers.** The SDK is called directly in `src/llm.py`, so every API call is visible and easy to explain, and tests replace that one module.
+
+## Evaluation
+
+`eval/questions.json` has 20 questions: 15 answerable (with expected answer and source file) and 5 deliberately unanswerable. **These were drafted from the PDFs and still need manual verification** (each item is marked `"status": "DRAFT - verify against the PDFs"`). Change the status to `"verified"` once you have checked an item.
+
+`python -m eval.run_eval` reports:
+
+- **Answer accuracy**: answerable questions that Gemini (as judge, strict yes/no rubric, temperature 0) rates as matching the expected answer. Unanswered counts as wrong.
+- **Citation correctness**: answered questions where at least one citation is from the expected source file.
+- **Correct-refusal rate**: unanswerable questions where the agent gave no answer (`refused_no_evidence` or `needs_human_review`).
+- **Status distribution** across all runs.
+
+It prints a Markdown table and writes full per-question results, including traces, to `eval/results.json`.
+
+## Results
+
+_Not yet run. Fill in after running `python -m eval.run_eval` on verified questions._
+
+| Metric | Result |
+|--------|--------|
+| Answer accuracy (answerable) | TBD |
+| Citation correctness (answered) | TBD |
+| Correct-refusal rate (unanswerable) | TBD |
+| Status distribution | TBD |
+
+Models used: `GEN_MODEL` = TBD, `EMBED_MODEL` = TBD. Run date: TBD.
+
+## Limitations
+
+- **Small, draft eval set.** 20 questions can't give statistically strong numbers, and the expected answers still need manual verification.
+- **LLM as judge.** The judge can be wrong, especially on partially correct answers. The Gemini docs also say Gemini 3.6+ models ignore custom `temperature`, so judge verdicts may not be perfectly repeatable between runs.
+- **Self-reported confidence** from the model is not calibrated. It is one signal among several, not a probability.
+- **PDF text extraction** with pypdf loses table structure (premium tables, sub-limit grids) and repeated page headers add noise to chunks. Scanned PDFs would need OCR.
+- **Character-based chunking** can split a clause from its heading, and there is no re-ranking step.
+- **Thresholds are not tuned.** The retrieval threshold depends on the embedding model and should be calibrated on real score distributions.
+- **Similar policies can be confused.** Several documents use the same terms (grace period, cumulative bonus), so questions should name the policy. Retrieval does not filter by document.
+- **Not financial or legal advice.** The policy wording and the insurer have the final say.
