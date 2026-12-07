@@ -1,8 +1,25 @@
+# Secrets
 .env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# Virtual environments
 .venv/
+venv/
+
+# Generated: vector store, eval output, caches
 chroma_db/
+eval/results.json
 __pycache__/
+*.py[cod]
 .pytest_cache/
 
 # Insurer policy PDFs are third-party documents; kept local, not committed.
 data/*.pdf
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

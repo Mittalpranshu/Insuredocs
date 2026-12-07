@@ -20,16 +20,22 @@ flowchart TD
     H --> HR([needs_human_review])
 ```
 
-| File | What it does |
+## Project structure
+
+| Path | What it does |
 |------|--------------|
 | `src/config.py` | Loads `.env`; all tunable constants (chunk size, top-k, thresholds, model names) |
 | `src/llm.py` | Thin Gemini wrapper: `embed()`, `generate()`, `generate_json()` with retry on rate limits |
 | `src/ingest.py` | PDF to pages to overlapping chunks to embeddings to Chroma. Idempotent |
 | `src/retrieve.py` | Embeds the query and returns the top-k chunks with similarity score, source and page |
 | `src/graph.py` | The LangGraph state machine shown above |
-| `src/cli.py` | `python -m src.cli "question"` prints the answer, citations and path through the graph |
-| `eval/run_eval.py` | Runs `eval/questions.json` through the graph and reports metrics |
+| `src/cli.py` | Command line: prints the answer, citations and path through the graph |
+| `app.py` | Streamlit web page over the same graph |
+| `eval/questions.json` | The evaluation questions |
+| `eval/run_eval.py` | Runs the questions through the graph and reports metrics |
 | `tests/` | pytest suite with a mocked LLM and a tiny fake corpus, fully offline |
+| `data/` | Your PDFs (not committed) |
+| `.github/workflows/ci.yml` | Runs the tests on every push and pull request |
 
 ### Graph state
 
@@ -65,6 +71,8 @@ pip install -r requirements.txt
 cp .env.example .env          # then edit .env and set GEMINI_API_KEY
 ```
 
+If PowerShell blocks the activation script, skip it and use `.venv\Scripts\python` in place of `python` (for example `.venv\Scripts\python -m streamlit run app.py`).
+
 **Use it**
 
 ```bash
@@ -87,9 +95,9 @@ Delete `chroma_db/` and ingest again whenever you change `EMBED_MODEL` or the ch
 - **Chunking: 1,000 characters with 200 overlap, per page.** About one policy clause per chunk. Chunking page by page keeps the page number exact for citations. The overlap means a clause cut at a boundary still appears whole in the next chunk. Characters instead of tokens keeps the code dependency-free and easy to explain.
 - **Header removal and document titles.** Lines that repeat on at least half the pages of a PDF (company name, address, UIN) are removed before chunking. Before this, the repeated header dominated the first chunk of every page, so a question mentioning "SBI" retrieved 5 header chunks and none of the actual clauses. The first header line becomes the document title, which is put in front of every chunk (`SBI General Insurance Company | ...`), so a clause from mid-page still says which policy it belongs to.
 - **Deterministic chunk ids** (`file::p<page>::c<index>`). Re-running ingest skips ids already stored, so nothing is duplicated or embedded twice.
-- **Retrieval threshold: 0.55 cosine similarity** for the best chunk. Below it, the agent rewrites the query before answering. This is a starting value; tune it by looking at the scores in the trace and eval results for your own documents.
+- **Retrieval threshold: 0.55 cosine similarity** for the best chunk. Below it, the agent rewrites the query before answering. This is an untuned starting value and is probably too low for these documents: in manual runs an unanswerable question still scored 0.74, against 0.82 for an answerable one. Tune it using the scores in the traces.
 - **Confidence threshold: 0.6.** The model's self-reported confidence is a rough signal, so it is combined with the code-level citation check rather than trusted alone.
-- **Retry limit: 1 rewrite.** One rewrite fixes most vocabulary mismatches (for example "pay late" vs "grace period"). More loops add cost and latency with diminishing returns, and the graph must always terminate.
+- **Retry limit: 1 rewrite.** One rewrite is meant to fix vocabulary mismatches (for example "pay late" vs "grace period"). More loops add cost and latency with diminishing returns, and the graph must always terminate.
 - **Refusing beats guessing.** In insurance, a confident wrong answer about a waiting period or sub-limit can lead someone to a rejected claim. A refusal or a human handoff costs a little time; a hallucinated policy term can cost real money and trust. The agent is therefore built to say "the documents don't cover this" or escalate.
 - **No LangChain wrappers.** The SDK is called directly in `src/llm.py`, so every API call is visible and easy to explain, and tests replace that one module.
 
@@ -123,8 +131,11 @@ Models used: `GEN_MODEL` = TBD, `EMBED_MODEL` = TBD. Run date: TBD.
 
 - **Small, draft eval set.** 20 questions can't give statistically strong numbers, and the expected answers still need manual verification.
 - **LLM as judge.** The judge can be wrong, especially on partially correct answers. The Gemini docs also say Gemini 3.6+ models ignore custom `temperature`, so judge verdicts may not be perfectly repeatable between runs.
-- **Self-reported confidence** from the model is not calibrated. It is one signal among several, not a probability.
-- **PDF text extraction** with pypdf loses table structure (premium tables, sub-limit grids) and repeated page headers add noise to chunks. Scanned PDFs would need OCR.
+- **Self-reported confidence** from the model is not calibrated. It is one signal among several, not a probability. On a refusal it means confidence that the documents don't cover the question.
+- **The citation check is shallow.** It proves a cited chunk was retrieved, not that the chunk supports the answer.
+- **Changed PDFs are not detected.** Ingest skips by chunk id, so after replacing a file under the same name, delete `chroma_db/` and ingest again.
+- **Human review is only a status.** There is no review queue or screen for a person to respond.
+- **PDF text extraction** with pypdf loses table structure (premium tables, sub-limit grids). Scanned PDFs would need OCR.
 - **Character-based chunking** can split a clause from its heading, and there is no re-ranking step.
 - **Thresholds are not tuned.** The retrieval threshold depends on the embedding model and should be calibrated on real score distributions.
 - **Document titles are heuristic.** The title is the first repeated header line, which is the insurer name rather than the product name (for example "National Insurance Co. Ltd.", not "National Mediclaim Policy").
